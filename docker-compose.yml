@@ -1,0 +1,54 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: openwebui-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-openwebui}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-openwebui}
+      POSTGRES_DB: ${POSTGRES_DB:-openwebui}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-openwebui} -d ${POSTGRES_DB:-openwebui}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  middleware:
+    build:
+      context: .
+      dockerfile: middleware/Dockerfile
+    container_name: openwebui-middleware
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      REQUEST_TIMEOUT_SECONDS: ${REQUEST_TIMEOUT_SECONDS:-60}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:v0.6.5
+    container_name: open-webui
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-openwebui}:${POSTGRES_PASSWORD:-openwebui}@postgres:5432/${POSTGRES_DB:-openwebui}
+      OPENAI_API_BASE_URL: http://middleware:8000/v1
+      OPENAI_API_KEY: local-middleware-key
+    ports:
+      - "3000:8080"
+    volumes:
+      - openwebui_data:/app/backend/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      middleware:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  openwebui_data:

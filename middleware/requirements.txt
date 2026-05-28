@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+httpx
+pydantic
+pydantic-settings
+python-json-logger
+pytest
+pytest-asyncio
+respx
