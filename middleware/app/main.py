@@ -2,9 +2,11 @@ import uuid
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.config import settings
+from app.errors import UpstreamOpenAIError
+from app.openai_proxy import forward_chat_completion, stream_chat_completion
 from app.prompt import inject_system_prompt, load_system_prompt
 
 
@@ -21,9 +23,12 @@ async def health() -> dict[str, str]:
 
 @app.get("/ready")
 async def ready() -> dict[str, Any]:
+    is_ready = bool(settings.openai_api_key)
+
     return {
-        "status": "ready" if settings.openai_api_key else "not_ready",
-        "openai_api_key_configured": bool(settings.openai_api_key),
+        "status": "ready" if is_ready else "not_ready",
+        "openai_api_key_configured": is_ready,
+        "model": settings.openai_model,
     }
 
 
@@ -43,7 +48,7 @@ async def list_models() -> dict[str, Any]:
 
 
 @app.post("/v1/chat/completions")
-async def chat_completions(request: Request) -> JSONResponse:
+async def chat_completions(request: Request):
     request_id = str(uuid.uuid4())
 
     try:
@@ -56,15 +61,40 @@ async def chat_completions(request: Request) -> JSONResponse:
         raise HTTPException(status_code=400, detail="messages must be a list")
 
     system_prompt = load_system_prompt()
-    updated_messages = inject_system_prompt(messages, system_prompt)
+    body["messages"] = inject_system_prompt(messages, system_prompt)
 
-    # זמנית: מחזירים את הבקשה המעודכנת כדי לוודא שההזרקה עובדת.
-    # בהמשך נחליף את זה בשליחה אמיתית ל-OpenAI.
-    return JSONResponse(
-        {
-            "request_id": request_id,
-            "model": body.get("model", settings.openai_model),
-            "messages": updated_messages,
-            "stream": body.get("stream", False),
-        }
-    )
+    # To keep behavior predictable, use the configured OpenAI model.
+    # Open WebUI may send a model name exposed by /v1/models.
+    body["model"] = settings.openai_model
+
+    stream = bool(body.get("stream", False))
+
+    try:
+        if stream:
+            return StreamingResponse(
+                stream_chat_completion(body),
+                media_type="text/event-stream",
+                headers={
+                    "X-Request-ID": request_id,
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                },
+            )
+
+        result = await forward_chat_completion(body)
+        return JSONResponse(
+            content=result,
+            headers={"X-Request-ID": request_id},
+        )
+
+    except UpstreamOpenAIError as exc:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": {
+                    "message": exc.message,
+                    "type": "upstream_error",
+                    "request_id": request_id,
+                }
+            },
+        )
