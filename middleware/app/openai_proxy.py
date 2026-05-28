@@ -4,6 +4,10 @@ import httpx
 
 from app.config import settings
 from app.errors import UpstreamOpenAIError
+from app.logging_config import get_logger
+
+
+logger = get_logger(__name__)
 
 
 def build_openai_headers() -> dict[str, str]:
@@ -39,10 +43,22 @@ async def forward_chat_completion(body: dict[str, Any]) -> dict[str, Any]:
             )
 
             if response.status_code >= 400:
+                logger.error(
+                    "openai_non_stream_error_status",
+                    extra={
+                        "event": "openai_non_stream_error_status",
+                        "status_code": response.status_code,
+                    },
+                )
                 raise UpstreamOpenAIError(
                     message=f"OpenAI API returned status {response.status_code}",
                     status_code=502,
                 )
+
+            logger.info(
+                "openai_non_stream_completed",
+                extra={"event": "openai_non_stream_completed"},
+            )
 
             return response.json()
 
@@ -81,6 +97,13 @@ async def stream_chat_completion(body: dict[str, Any]) -> AsyncIterator[bytes]:
                 json=request_body,
             ) as response:
                 if response.status_code >= 400:
+                    logger.error(
+                        "openai_stream_error_status",
+                        extra={
+                            "event": "openai_stream_error_status",
+                            "status_code": response.status_code,
+                        },
+                    )
                     raise UpstreamOpenAIError(
                         message=f"OpenAI API returned status {response.status_code}",
                         status_code=502,
@@ -89,6 +112,11 @@ async def stream_chat_completion(body: dict[str, Any]) -> AsyncIterator[bytes]:
                 async for chunk in response.aiter_bytes():
                     if chunk:
                         yield chunk
+
+                logger.info(
+                    "openai_stream_completed",
+                    extra={"event": "openai_stream_completed"},
+                )
 
     except httpx.TimeoutException as exc:
         raise UpstreamOpenAIError(
