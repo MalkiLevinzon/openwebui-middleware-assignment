@@ -1,7 +1,7 @@
 import logging
 import sys
 
-from pythonjsonlogger import jsonlogger
+from pythonjsonlogger import json
 
 from app.config import settings
 
@@ -16,7 +16,7 @@ def configure_logging() -> None:
 
     handler = logging.StreamHandler(sys.stdout)
 
-    formatter = jsonlogger.JsonFormatter(
+    formatter = json.JsonFormatter(
         "%(asctime)s %(levelname)s %(name)s %(message)s"
     )
 
